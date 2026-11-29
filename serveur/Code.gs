@@ -404,9 +404,15 @@ function prendreBoutures(nom, code, p, requestId) {
     const date = txt_(p.date, 10);
     if (!isDate_(date)) throw refus_('Date invalide.');
     if (date > today_()) throw refus_('La date ne peut pas être dans le futur.');
-    const salle = txt_(p.salle, 30), lot = txt_(p.lot, 40);
-    if (!salle) throw refus_('Choisissez la salle de destination.');
+    if (!txt_(p.salle, 30)) throw refus_('Choisissez la salle de destination.');
+    const salle = salleDest_(p.salle), lot = normLot_(p.lot);
     if (!lot) throw refus_('Le numéro de lot est obligatoire.');
+    // le lot vient de la liste « Lots » ou est construit à partir de la salle (SnRm, ou S2-AAAAMMJJ pour la salle 2)
+    const lotEx = rows_('Lots').find(x => normLot_(x.r[0]) === lot);
+    const sn = salle.slice(-1);
+    if (lotEx) { if (normSalle_(lotEx.r[1]) !== salle) throw refus_('Le lot ' + lot + ' est rattaché à ' + normSalle_(lotEx.r[1]) + ', pas à ' + salle + '.'); }
+    else if (!(sn === '2' ? new RegExp('^S2-\\d{8}$') : new RegExp('^S' + sn + 'R\\d+$')).test(lot))
+      throw refus_('Numéro de lot invalide pour ' + salle + ' : ' + lot + (sn === '2' ? ' (attendu S2-AAAAMMJJ).' : ' (attendu S' + sn + 'R suivi du numéro de round).'));
     const lignes = (p.lignes || []).map(l => ({ numero: normNum_(l.numero), nb: Math.round(+l.nb) })).filter(l => l.numero && l.nb > 0);
     if (!lignes.length) throw refus_('Indiquez au moins une mère et un nombre de boutures.');
     const meres = rows_('Mères');
@@ -431,7 +437,7 @@ function prendreBoutures(nom, code, p, requestId) {
       res.map(b => b.numero + ' ×' + b.nb).join(', '));
     // Rattachement du lot à la salle et au round de destination (s'il n'existe pas encore)
     // La prise est déjà enregistrée : un rattachement refusé ne doit pas la faire paraître en échec.
-    if ((p.round || p.cycle) && !rows_('Lots').some(x => normLot_(x.r[0]) === normLot_(lot))) {
+    if (!lotEx) {   // tout lot figure dans l'onglet « Lots », même sans round (salle 2)
       try { lierLot_(u, { lot, salle, round: p.round || '', cycle: p.cycle || '' }); }
       catch (e) { journal_(u.nom, 'rattachement refusé', 'lot', lot, String(e && e.message || e) + ' · à rattacher depuis l\'onglet Boutures'); }
     }
@@ -560,6 +566,13 @@ function annulerDestruction(nom, code, id, motif, requestId) {
 /* ====================== Lots : rattachement salle 1 → salle de destination ====================== */
 
 /** « salle # 4 », « Salle 4 », « S4 » → « Salle 4 » */
+// Salles : liste fixe, valeur enregistrée exactement « Salle N » (N de 1 à 7). La salle 1 n'est jamais une destination.
+const SALLES_ = ['Salle 1', 'Salle 2', 'Salle 3', 'Salle 4', 'Salle 5', 'Salle 6', 'Salle 7'];
+function salleDest_(s) {
+  const n = normSalle_(s);
+  if (SALLES_.indexOf(n) < 1) throw refus_('Salle de destination invalide : choisissez une salle de 2 à 7.');
+  return n;
+}
 function normSalle_(s) { const m = /(\d+)/.exec(String(s || '')); return m ? 'Salle ' + (+m[1]) : txt_(s, 30); }
 function lotDto_(x) {
   const r = x.r;
@@ -591,13 +604,14 @@ function lierLot_(u, l) {
   const lotN = normLot_(l.lot);
   const bout = rows_('Boutures').filter(x => normLot_(x.r[5]) === lotN);
   if (!lotN || !bout.length) throw refus_('Lot inconnu dans les boutures : ' + txt_(l.lot, 40) + '.');
-  const lot = bout[0].r[5];
+  const lot = lotN;
   const premiere = bout.map(x => normDate_(x.r[0])).filter(isDate_).sort()[0] || '';
   const ex = rows_('Lots').find(x => normLot_(x.r[0]) === lotN);
   const avant = ex ? ex.r.slice() : [lot, normSalle_(bout[0].r[4]), '', '', '', '', '', '', u.nom, now_(), '', ''];
+  avant.length = 12; for (let i = 0; i < 12; i++) if (avant[i] == null) avant[i] = '';
   const apres = avant.slice(); apres[0] = lot;
   const has = k => Object.prototype.hasOwnProperty.call(l, k);
-  if (has('salle')) apres[1] = normSalle_(l.salle);
+  if (has('salle')) apres[1] = l.salle ? salleDest_(l.salle) : '';
   if (has('round')) apres[2] = txt_(l.round, 30);
   if (has('cycle')) apres[3] = txt_(l.cycle, 20);
   if (has('date4po')) apres[4] = txt_(l.date4po, 10);
@@ -612,6 +626,7 @@ function lierLot_(u, l) {
     if (premiere && apres[i] < premiere) throw refus_('La date de ' + nomD + ' précède la prise de boutures du lot (' + premiere + ').');
   });
   if (apres[4] && apres[5] && apres[5] < apres[4]) throw refus_('Le transfert ne peut pas précéder la mise en 4 pouces.');
+  if (apres[5] && apres[6] === '') throw refus_('Indiquez le nombre de plants transférés.');
   if (apres[6] !== '') {
     const n = Number(apres[6]);
     if (!Number.isInteger(n) || n < 0) throw refus_('Le nombre de plants transférés doit être un entier positif.');
@@ -675,7 +690,9 @@ function detruirePlants(nom, code, d, requestId) {
     if (deja + nombre + enMeres > preleves)
       throw refus_('Le total détruit (' + (deja + nombre) + ') dépasserait les ' + (preleves - enMeres) + ' plants disponibles du lot ' + bout[0].r[5] +
         ' (prélevées : ' + preleves + (enMeres ? ', devenues mères : ' + enMeres : '') + ', déjà détruites : ' + deja + ').');
-    const lot = bout[0].r[5], salle = bout[0].r[4];
+    // salle = lieu réel de la destruction : salle 1 avant le transfert, salle de destination du lot une fois en salle
+    const lotRow = rows_('Lots').find(x => normLot_(x.r[0]) === lotN);
+    const lot = lotN, salle = etape === 'En salle' ? normSalle_(lotRow ? lotRow.r[1] : bout[0].r[4]) : 'Salle 1';
     const id = id_();
     const row = [id, date, lot, etape, salle, nombre, raison, txt_(d.notes, 300), u.nom, now_(), 'valide', '', '', ''];
     append_('Destructions plants', row);

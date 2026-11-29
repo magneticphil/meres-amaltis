@@ -383,7 +383,7 @@ function superposer(srv) {
         a[0].lignes.forEach(l => { const m = trouve(l.numero); for (let i = 0; i < l.nb; i++) { const n = provNum(a[0].date, it.id, ++k); if (trouve(n)) continue;
           d.meres.push({ numero:n, surnom:m ? m.surnom : '', lot:'', cultivar:m ? m.cultivar : '', creation:a[0].date, source:'saisie', parent:m ? m.numero : norm(l.numero),
             emplacement:'Salle 2', statut:'active', destruction:'', notes:'Numéro provisoire : en attente du numéro définitif', creePar:moi, creeLe:it.at, lotOrigine:a[0].lot, queued:true }); } }); }
-      if ((a[0].round || a[0].cycle) && !d.lots.some(y => normLot(y.lot) === normLot(a[0].lot))) lierLocal({ lot:a[0].lot, salle:a[0].salle, round:a[0].round || '', cycle:a[0].cycle || '' }, it);
+      if (!d.lots.some(y => normLot(y.lot) === normLot(a[0].lot))) lierLocal({ lot:a[0].lot, salle:a[0].salle, round:a[0].round || '', cycle:a[0].cycle || '' }, it);
     } else if (it.fn === 'lierLot') {
       lierLocal(a[0], it);
     } else if (it.fn === 'renumeroterMere') {
@@ -403,8 +403,9 @@ function superposer(srv) {
       x.statut = 'annulée'; x.annulePar = moi; x.motif = a[1];
       const m = trouve(x.numero); if (m) { m.statut = 'active'; m.destruction = ''; }
     } else if (it.fn === 'detruirePlants') {
-      const x = a[0], b0 = d.boutures.find(b => normLot(b.lot) === normLot(x.lot));
-      d.destructionsPlants.push({ id:'att-' + it.id, date:x.date, lot:b0 ? b0.lot : x.lot, etape:x.etape, salle:b0 ? b0.salle : '', nombre:String(x.nombre),
+      const x = a[0], b0 = d.boutures.find(b => normLot(b.lot) === normLot(x.lot)), l0 = d.lots.find(l => normLot(l.lot) === normLot(x.lot));
+      const salleD = x.etape === 'En salle' ? normSalle(l0 ? l0.salle : b0 ? b0.salle : '') : 'Salle 1';   // lieu réel de la destruction
+      d.destructionsPlants.push({ id:'att-' + it.id, date:x.date, lot:normLot(x.lot), etape:x.etape, salle:salleD, nombre:String(x.nombre),
         raison:x.raison, notes:x.notes || '', par:moi, le:it.at, statut:'valide', queued:true });
     } else if (it.fn === 'annulerDestructionPlants') {
       const x = d.destructionsPlants.find(y => y.id === a[0]); if (x) { x.statut = 'annulée'; x.annulePar = moi; x.motif = a[1]; }
@@ -586,7 +587,7 @@ function renderBoutures() {
 /* Ligne « → Salle 4 · round 15 · transfert le … » sous l'en-tête du lot */
 function ligneLien(x) {
   const l = x.lien;
-  if (!l && /^Salle [12]$/.test(normSalle(x.salle))) return '<div class="meta" style="margin-bottom:4px"><span class="tag ok">→ ' + esc(normSalle(x.salle)) + '</span>' +
+  if (/^Salle [12]$/.test(normSalle(l ? l.salle : x.salle)) && !(l && l.round)) return '<div class="meta" style="margin-bottom:4px"><span class="tag ok">→ ' + esc(normSalle(x.salle)) + '</span>' +
     (normSalle(x.salle) === 'Salle 2' ? ' · ' + pl((x.versMeres || []).filter(m => m.statut === 'active').length).replace('plant', 'mère') + ' créée' + ((x.versMeres || []).filter(m => m.statut === 'active').length > 1 ? 's' : '') : '') + '</div>';
   if (!l) return '<div class="meta" style="margin-bottom:4px"><span class="tag warn">non rattaché</span> salle et round de destination à préciser</div>';
   const c = cycleDe(l);
@@ -630,6 +631,8 @@ function formLot(cle) {
   };
   $('l-salle').onchange = () => { $('l-cycle').value = ''; majCycles(); };
   $('l-cycle').onchange = majRound;
+  $('l-tr').addEventListener('change', () => {   // transfert saisi : plants transférés pré-remplis (boutures − détruites), modifiables
+    if ($('l-tr').value && $('l-nb').value.trim() === '') { $('l-nb').value = Math.max(0, x.avantTransfert); $('l-nb').dispatchEvent(new Event('input')); } });
   $('l-nb-auto').onclick = e => { e.preventDefault(); $('l-nb').value = x.avantTransfert; $('l-nb').dispatchEvent(new Event('input')); };
   $('l-nb').addEventListener('input', () => { const v = $('l-nb').value.trim(), h = $('l-nb').nextElementSibling;
     h.className = 'hint' + (v !== '' && +v !== x.avantTransfert ? ' bad' : '');
@@ -643,6 +646,7 @@ function formLot(cle) {
     if (d4) { pasFutur(d4); if (d4 < x.debut) throw new Error('La mise en 4 pouces précède la prise de boutures (' + fDate(x.debut) + ').'); }
     if (tr) { pasFutur(tr); if (tr < x.debut) throw new Error('Le transfert précède la prise de boutures (' + fDate(x.debut) + ').'); }
     if (d4 && tr && tr < d4) throw new Error('Le transfert ne peut pas précéder la mise en 4 pouces.');
+    if (tr && nb === '') throw new Error('Indiquez le nombre de plants transférés.');
     if (nb !== '' && (!Number.isInteger(+nb) || +nb < 0)) throw new Error('Le nombre de plants transférés doit être un entier positif.');
     if (nb !== '' && +nb > x.preleves) throw new Error('Plus de plants transférés que de boutures prélevées (' + x.preleves + ').');
     enfiler('lierLot', [{ lot:x.lot, salle:$('l-salle').value, round, cycle:c ? c.id : '', date4po:d4, transfert:tr, transferes:nb, notes:$('l-notes').value.trim() }]);
@@ -885,13 +889,15 @@ function formPrise(pre) {
   const c0 = pre ? mere(pre).cultivar : (cults.length === 1 ? cults[0] : 'Tous');
   ouvrir(tete('Prise de boutures') +
     '<label for="p-date">Date</label><input id="p-date" type="date" max="' + S.d.today + '" value="' + S.d.today + '">' +
+    '<label for="p-lotex">Lot existant (facultatif)</label><select id="p-lotex"><option value="">— nouveau lot —</option>' +
+      S.d.lots.slice().sort((a, b) => String(b.creeLe || '').localeCompare(String(a.creeLe || ''))).map(l => '<option value="' + esc(l.lot) + '">' + esc(l.lot) + ' — ' + esc(normSalle(l.salle)) + (l.round ? ' · ' + esc(l.round) : '') + '</option>').join('') + '</select>' +
     '<label>Salle de destination</label><input type="hidden" id="p-salle"><div class="chips wrap" id="p-salles">' +
       S.d.salles.map(x => '<button type="button" class="chip big" data-ps="' + esc(x) + '">' + esc(x) + '</button>').join('') + '</div>' +
     '<div id="p-rbloc"><label>Round de destination</label><input type="hidden" id="p-cycle"><div class="chips wrap" id="p-rounds"><span class="muted">Choisissez d\'abord la salle.</span></div>' +
     '<label for="p-round">Numéro du round</label><input id="p-round" type="number" inputmode="numeric" min="1" step="1" placeholder="ex. 15" disabled>' +
     '<div class="hint">Choisissez un bouton ou saisissez un autre numéro, même si le round n\'est pas encore au calendrier.</div></div>' +
     '<div class="hint hidden" id="p-s2">Salle 2 : chaque bouture est ajoutée tout de suite comme mère, avec un numéro provisoire. Inscrivez le numéro définitif plus tard, depuis la fiche de la mère.</div>' +
-    '<label for="p-lot">No. de lot</label><input id="p-lot" type="text" autocapitalize="characters" placeholder="rempli automatiquement, ex. S4R16">' +
+    '<label for="p-lot">No. de lot</label><input id="p-lot" type="text" readonly tabindex="-1" placeholder="construit à partir de la salle et du round">' +
     '<label>Mères et nombre de boutures</label>' +
     '<div class="chips" id="p-cults">' + ['Tous'].concat(cults).map(c => '<button class="chip' + (c === c0 ? ' on' : '') + '" data-pc="' + esc(c) + '">' + esc(c) + '</button>').join('') + '</div>' +
     '<div id="p-list">' + act.sort((a, b) => a.cultivar.localeCompare(b.cultivar, 'fr') || (a.surnom || '').localeCompare(b.surnom || '', 'fr', { numeric:true }))
@@ -922,9 +928,9 @@ function formPrise(pre) {
       '<button type="button" class="chip big' + (!sel && rFutur === proch ? ' on' : '') + '" data-pr="" data-rn="' + proch + '">Round ' + proch + ' <small>à venir</small></button>' +
       (!sel && rFutur && rFutur !== proch ? '<button type="button" class="chip big on" data-pr="" data-rn="' + rFutur + '">Round ' + rFutur + ' <small>hors calendrier</small></button>' : '') +
       '<button type="button" class="chip big' + (!sel && !rFutur ? ' on' : '') + '" data-pr="" data-rn="0">À préciser</button>'; majLot(); };
-  $('p-salles').onclick = e => { const b = e.target.closest('[data-ps]'); if (!b) return; $('p-salle').value = b.dataset.ps; $('p-cycle').value = ''; rFutur = 0; lotAuto = true;
+  $('p-salles').onclick = e => { const b = e.target.closest('[data-ps]'); if (!b) return; $('p-salle').value = b.dataset.ps; $('p-cycle').value = ''; rFutur = 0; lotAuto = true; $('p-lotex').value = '';
     document.querySelectorAll('#p-salles .chip').forEach(x => x.classList.toggle('on', x === b)); majRounds(); };
-  $('p-rounds').onclick = e => { const b = e.target.closest('[data-pr]'); if (!b) return; $('p-cycle').value = b.dataset.pr; rFutur = +(b.dataset.rn || 0); lotAuto = true;
+  $('p-rounds').onclick = e => { const b = e.target.closest('[data-pr]'); if (!b) return; $('p-cycle').value = b.dataset.pr; rFutur = +(b.dataset.rn || 0); lotAuto = true; $('p-lotex').value = '';
     majRounds(); };
   $('p-round').addEventListener('input', () => {
     const r = Number($('p-round').value), c = cyclesDe($('p-salle').value).find(x => numRound(x.round) === r);
@@ -932,16 +938,17 @@ function formPrise(pre) {
     // Garder le champ intact pendant la frappe pour permettre de corriger un numéro invalide.
     const saisie = $('p-round').value; majRounds(); $('p-round').value = saisie;
   });
-  $('p-lot').addEventListener('input', () => {   // un lot tapé « S6R4 » choisit la salle 6 et son round 4
-    lotAuto = !$('p-lot').value.trim();
-    const n = /^S(\d+)R(\d+)$/.exec(normLot($('p-lot').value)); if (!n) return;
-    if (!Number.isSafeInteger(+n[2]) || +n[2] < 1) return;
-    const b = [...document.querySelectorAll('#p-salles [data-ps]')].find(x => normSalle(x.dataset.ps) === 'Salle ' + (+n[1])); if (!b) return;
-    const c = cyclesDe(b.dataset.ps).find(x => numRound(x.round) === +n[2]);
-    if ($('p-salle').value === b.dataset.ps && ((c && $('p-cycle').value === c.id) || (!c && rFutur === +n[2]))) return;   // déjà en place : on ne redessine pas sous le doigt
+  $('p-lotex').addEventListener('change', () => {   // lot choisi dans la liste « Lots » : salle et round suivent
+    const l = S.d.lots.find(x => x.lot === $('p-lotex').value); if (!l) { lotAuto = true; majRounds(); return; }
+    const b = [...document.querySelectorAll('#p-salles [data-ps]')].find(x => normSalle(x.dataset.ps) === normSalle(l.salle));
+    if (!b) { toast('Ce lot est rattaché à ' + normSalle(l.salle) + ', qui n\'est pas une salle de destination.'); $('p-lotex').value = ''; return; }
     $('p-salle').value = b.dataset.ps; document.querySelectorAll('#p-salles .chip').forEach(x => x.classList.toggle('on', x === b));
-    $('p-cycle').value = c ? c.id : ''; rFutur = c ? 0 : +n[2]; majRounds(); });
-  $('p-date').addEventListener('change', () => { if (sansRound()) majLot(); });
+    const c = cyclesDe(b.dataset.ps).find(x => x.id === l.cycle) || cyclesDe(b.dataset.ps).find(x => numRound(x.round) && numRound(x.round) === numRound(l.round));
+    $('p-cycle').value = c ? c.id : ''; rFutur = c ? 0 : (numRound(l.round) || +((/R(\d+)$/.exec(l.lot) || [])[1] || 0));
+    lotAuto = true; majRounds();
+    if (normLot($('p-lot').value) !== normLot(l.lot)) { lotAuto = false; $('p-lot').value = normLot(l.lot); }
+  });
+  $('p-date').addEventListener('change', () => { if (sansRound() && lotAuto) majLot(); });
   const lignes = () => [...document.querySelectorAll('[data-pn]')].map(i => ({ numero:i.dataset.pn, nb:+i.value || 0 })).filter(l => l.nb > 0);
   $('p-list').addEventListener('input', () => { const t = lignes().reduce((s, l) => s + l.nb, 0), n = lignes().length;
     $('p-tot').textContent = 'Total : ' + t + ' bouture' + (t > 1 ? 's' : '') + (n ? ' · ' + n + ' mère' + (n > 1 ? 's' : '') : ''); });
@@ -954,7 +961,7 @@ function formPrise(pre) {
     if (!L.length) throw new Error('Indiquez au moins une mère et un nombre de boutures.');
     L.forEach(l => { const m = mere(l.numero); if (l.nb !== Math.round(l.nb) || l.nb > 5000) throw new Error('Nombre de boutures invalide pour ' + nomMere(m) + '.');
       if (m.creation && m.creation > date) throw new Error('La mère ' + nomMere(m) + " n'existait pas encore à cette date."); });
-    enfiler('prendreBoutures', [{ date, salle:$('p-salle').value, lot:$('p-lot').value.trim(), notes:$('p-notes').value, lignes:L,
+    enfiler('prendreBoutures', [{ date, salle:$('p-salle').value, lot:normLot($('p-lot').value), notes:$('p-notes').value, lignes:L,
       round:cy ? cy.round : rFutur ? 'round ' + rFutur : '', cycle:cy ? cy.id : '' }]); fermer();
     const t = L.reduce((s, l) => s + l.nb, 0); toast(t + ' bouture' + (t > 1 ? 's' : '') + ' enregistrée' + (t > 1 ? 's' : ''));
   });
@@ -1006,8 +1013,8 @@ function choixDestruction() {
 
 /* Destruction de plants d'un lot de boutures */
 function formDetrPlants(preCle) {
-  const L = lots();
-  if (!L.length) { toast('Aucun lot de boutures sur les 13 derniers mois.'); return; }
+  const L = lots().filter(x => x.lien);   // lots inscrits dans l'onglet « Lots »
+  if (!L.length) { toast('Aucun lot inscrit dans l\'onglet Lots.'); return; }
   const x0 = L.find(x => x.cle === preCle) || L.find(x => x.restants > 0) || L[0];
   const etape0 = x0.detruits['En salle'] ? 'En salle' : '4 pouces';
   ouvrir(tete('Détruire des plants d\'un lot') +
