@@ -453,6 +453,7 @@ function prendreBoutures(nom, code, p, requestId) {
       } });
       if (k) journal_(u.nom, 'création', 'mère', lot, k + ' mère' + (k > 1 ? 's' : '') + ' à numéro provisoire (boutures pour la salle 2)');
     }
+    salle1_(lot, u.nom, ['boutures']);
     return res;
   });
 }
@@ -481,6 +482,7 @@ function supprimerBouture(nom, code, id, motif, requestId) {
         } });
       if (n) journal_(u.nom, 'annulation', 'mère', x.r[5], n + ' mère' + (n > 1 ? 's' : '') + ' à numéro provisoire annulée' + (n > 1 ? 's' : '') + ' avec la prise');
     }
+    salle1_(x.r[5], u.nom, ['boutures']);
     return true;
   });
 }
@@ -646,7 +648,67 @@ function lierLot_(u, l) {
   if (ex) { apres[10] = u.nom; apres[11] = now_(); setCells_('Lots', ex.row, 0, apres); }
   else append_('Lots', apres);
   journal_(u.nom, ex ? 'modification' : 'rattachement', 'lot', lot, diff.join(' · '));
+  if (ex && (apres[1] !== avant[1] || apres[2] !== avant[2] || apres[4] !== avant[4] || apres[5] !== avant[5])) salle1_(lot, u.nom, ['4po', 'transfert']);
   return lotDto_({ r: apres });
+}
+/* ====================== Registre de culture — Salle 1 (onglet Journal) ====================== */
+
+const S1_SHEET_ID = '1cwyWBHHihv-IgZ2sBJxmp9Uiqk5y524fZyGTibEJJfk';   // Régistre de culture – Salle 1
+const S1_EVTS_ = [
+  { cle: 'boutures', stade: 'Boutures', re: /^Prise des boutures/i },
+  { cle: '4po', stade: '4 pouces', re: /^Entrée en 4 pouces/i },
+  { cle: 'transfert', stade: '4 pouces', re: /^Fin des 4 pouces/i }];
+/**
+ * Aligne les lignes d'étape du lot dans le Journal de la salle 1 sur l'état de l'app :
+ * une ligne par événement (prise de boutures, entrée en 4 pouces, transfert), jamais de doublon.
+ * Les lignes saisies à la main (colonne « Fait par » vide) comptent pour le dédoublonnage mais ne sont jamais modifiées.
+ * Une étape retirée dans l'app retire la ligne que l'app avait écrite. cles : événements à aligner (ceux que la saisie touche).
+ */
+function syncSalle1_(lot, nom, cles) {
+  const lotN = normLot_(lot);
+  if (!lotN) return;
+  const bout = rows_('Boutures').filter(x => normLot_(x.r[5]) === lotN);
+  const lr = rows_('Lots').find(x => normLot_(x.r[0]) === lotN);
+  const salle = normSalle_(lr ? lr.r[1] : (bout[0] ? bout[0].r[4] : ''));
+  const rn = (/(\d+)/.exec(lr ? lr.r[2] : '') || [])[1];
+  const dest = salle ? salle + (rn ? ' – round ' + rn : '') : '';
+  const sx = salle.replace(/^Salle\s*/, '');
+  const total = bout.reduce((s, x) => s + (parseFloat(String(x.r[2]).replace(',', '.')) || 0), 0);
+  const nMeres = Object.keys(bout.reduce((o, x) => (o[normNum_(x.r[1])] = 1, o), {})).length;
+  const dPrise = bout.map(x => normDate_(x.r[0])).filter(isDate_).sort()[0] || '';
+  const voulu = {
+    boutures: bout.length && dPrise ? { date: dPrise, nb: total, obs: 'Prise des boutures sur ' + nMeres + ' plant' + (nMeres > 1 ? 's' : '') + ' mère' + (nMeres > 1 ? 's' : '') + ' (saisie boutures)' } : null,
+    '4po': lr && isDate_(lr.r[4]) ? { date: lr.r[4], nb: '', obs: 'Entrée en 4 pouces' } : null,
+    transfert: lr && isDate_(lr.r[5]) ? { date: lr.r[5], nb: '', obs: 'Fin des 4 pouces – transfert en salle ' + sx } : null };
+  const sh = SpreadsheetApp.openById(S1_SHEET_ID).getSheetByName('Journal');
+  if (!sh) throw new Error('Onglet « Journal » introuvable dans le registre de la salle 1.');
+  S1_EVTS_.filter(ev => cles.indexOf(ev.cle) >= 0).forEach(ev => {
+    const last = sh.getLastRow();
+    const lignes = last < 2 ? [] : sh.getRange(2, 1, last - 1, 10).getDisplayValues()
+      .map((r, i) => ({ r: r.map(v => String(v).trim()), row: i + 2 }))
+      .filter(x => normLot_(x.r[1]) === lotN && x.r[2] === ev.stade && ev.re.test(x.r[9]));
+    const w = voulu[ev.cle], app = lignes.filter(x => x.r[8]);
+    if (!w) { app.reverse().forEach(x => sh.deleteRow(x.row)); return; }   // étape annulée dans l'app
+    const val = [w.date, lotN, ev.stade, dest, w.nb, '', '', '', nom, w.obs];
+    if (!lignes.length) {
+      const r = sh.getLastRow() + 1;
+      if (r > sh.getMaxRows()) sh.insertRowsAfter(sh.getMaxRows(), 100);
+      const rng = sh.getRange(r, 1, 1, 10);
+      rng.setNumberFormats([val.map(fmt_)]); rng.setValues([val]);
+    } else if (app.length && !lignes.some(x => !x.r[8])) {   // ligne écrite par l'app : on la tient à jour
+      const x = app[0], cur = [x.r[0], x.r[1], x.r[2], x.r[3], x.r[4], x.r[9]], neu = [w.date, lotN, ev.stade, dest, String(w.nb), w.obs];
+      if (cur.join('|') !== neu.join('|')) {
+        const rng = sh.getRange(x.row, 1, 1, 5), v5 = [w.date, lotN, ev.stade, dest, w.nb];
+        rng.setNumberFormats([v5.map(fmt_)]); rng.setValues([v5]);
+        const ro = sh.getRange(x.row, 10, 1, 1); ro.setNumberFormats([['@']]); ro.setValues([[w.obs]]);
+      }
+    }
+  });
+}
+/** Mise à jour du registre de la salle 1 sans jamais faire échouer la saisie principale. */
+function salle1_(lot, nom, cles) {
+  try { syncSalle1_(lot, nom, cles); }
+  catch (e) { journal_(nom, 'registre salle 1 non mis à jour', 'lot', normLot_(lot), String(e && e.message || e)); }
 }
 function lierLot(nom, code, l, requestId) {
   const u = auth_(nom, code);
