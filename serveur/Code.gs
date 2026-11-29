@@ -670,8 +670,6 @@ function syncSalle1_(lot, nom, cles) {
   const bout = rows_('Boutures').filter(x => normLot_(x.r[5]) === lotN);
   const lr = rows_('Lots').find(x => normLot_(x.r[0]) === lotN);
   const salle = normSalle_(lr ? lr.r[1] : (bout[0] ? bout[0].r[4] : ''));
-  const rn = (/(\d+)/.exec(lr ? lr.r[2] : '') || [])[1];
-  const dest = salle ? salle + (rn ? ' – round ' + rn : '') : '';
   const sx = salle.replace(/^Salle\s*/, '');
   const total = bout.reduce((s, x) => s + (parseFloat(String(x.r[2]).replace(',', '.')) || 0), 0);
   const nMeres = Object.keys(bout.reduce((o, x) => (o[normNum_(x.r[1])] = 1, o), {})).length;
@@ -689,19 +687,15 @@ function syncSalle1_(lot, nom, cles) {
       .filter(x => normLot_(x.r[1]) === lotN && x.r[2] === ev.stade && ev.re.test(x.r[9]));
     const w = voulu[ev.cle], app = lignes.filter(x => x.r[8]);
     if (!w) { app.reverse().forEach(x => sh.deleteRow(x.row)); return; }   // étape annulée dans l'app
-    const val = [w.date, lotN, ev.stade, dest, w.nb, '', '', '', nom, w.obs];
+    // la colonne D (« Destination – auto ») est remplie par une formule du registre : on n'y écrit jamais
+    const put = (row, col, v) => { const rng = sh.getRange(row, col, 1, v.length); rng.setNumberFormats([v.map(fmt_)]); rng.setValues([v]); };
     if (!lignes.length) {
       const r = sh.getLastRow() + 1;
       if (r > sh.getMaxRows()) sh.insertRowsAfter(sh.getMaxRows(), 100);
-      const rng = sh.getRange(r, 1, 1, 10);
-      rng.setNumberFormats([val.map(fmt_)]); rng.setValues([val]);
+      put(r, 1, [w.date, lotN, ev.stade]); put(r, 5, [w.nb, '', '', '', nom, w.obs]);
     } else if (app.length && !lignes.some(x => !x.r[8])) {   // ligne écrite par l'app : on la tient à jour
-      const x = app[0], cur = [x.r[0], x.r[1], x.r[2], x.r[3], x.r[4], x.r[9]], neu = [w.date, lotN, ev.stade, dest, String(w.nb), w.obs];
-      if (cur.join('|') !== neu.join('|')) {
-        const rng = sh.getRange(x.row, 1, 1, 5), v5 = [w.date, lotN, ev.stade, dest, w.nb];
-        rng.setNumberFormats([v5.map(fmt_)]); rng.setValues([v5]);
-        const ro = sh.getRange(x.row, 10, 1, 1); ro.setNumberFormats([['@']]); ro.setValues([[w.obs]]);
-      }
+      const x = app[0], cur = [x.r[0], x.r[1], x.r[2], x.r[4], x.r[9]], neu = [w.date, lotN, ev.stade, String(w.nb), w.obs];
+      if (cur.join('|') !== neu.join('|')) { put(x.row, 1, [w.date, lotN, ev.stade]); put(x.row, 5, [w.nb]); put(x.row, 10, [w.obs]); }
     }
   });
 }
