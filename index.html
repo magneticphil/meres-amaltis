@@ -807,6 +807,7 @@ function fiche(num) {
 
 /* Nouvelle mère */
 function formMere() {
+  const enCours = new Set(lots().filter(x => x.restants > 0 && !(x.lien && x.lien.transfert)).flatMap(x => x.prises.map(b => norm((mereDe(b.numero) || {}).numero || b.numero))));
 
   ouvrir(tete('Nouvelle mère') +
     '<label for="m-num">Numéro unique (forme complète)</label><input id="m-num" type="text" autocapitalize="characters" autocomplete="off" placeholder="202411020026_036BG">' +
@@ -822,8 +823,8 @@ function formMere() {
     '<div class="hint">Bouture d\'un lot gardée pour refaire une mère : le lot comptera un plant de moins au transfert. Sans numéro unique, la mère reçoit un numéro provisoire, à remplacer plus tard depuis sa fiche.</div>' +
     '<label for="m-parent">Mère d\'origine (facultatif)</label><select id="m-parent"><option value="">—</option>' +
     actives().sort(ordreMeres).map(m => '<option value="' + esc(m.numero) + '">' + esc(nomMere(m)) + ' — ' + esc(abrege(m.numero)) + '</option>').join('') +
-    // une mère détruite après la prise de boutures reste une origine valable pour les boutures de son lot
-    S.d.meres.filter(m => m.statut === 'détruite').sort(ordreMeres).map(m => '<option value="' + esc(m.numero) + '">' + esc(nomMere(m)) + ' — ' + esc(abrege(m.numero)) + ' (détruite)</option>').join('') + '</select>' +
+    // une mère détruite reste proposée tant que des boutures de son lot sont encore en salle 1 (lot non transféré)
+    S.d.meres.filter(m => m.statut === 'détruite' && enCours.has(norm(m.numero))).sort(ordreMeres).map(m => '<option value="' + esc(m.numero) + '">' + esc(nomMere(m)) + ' — ' + esc(abrege(m.numero)) + ' (détruite)</option>').join('') + '</select>' +
     '<label for="m-empl">Emplacement</label><input id="m-empl" type="text" placeholder="Salle 2, table…">' +
     '<label for="m-notes">Notes</label><textarea id="m-notes"></textarea>' +
     pied('Enregistrer', 'm-ok'));
