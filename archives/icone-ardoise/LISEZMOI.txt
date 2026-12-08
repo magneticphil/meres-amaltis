@@ -1,0 +1,2 @@
+Ancienne icône de l'app (pot sur fond Ardoise), remplacée le 2026-12-07 par propagation-180.png et propagation-512.png.
+Non utilisée par l'app : pour y revenir, recopier ces fichiers à la racine et rétablir les références dans index.html, manifest.webmanifest et sw.js.
